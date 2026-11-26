@@ -10,7 +10,7 @@ from nav import render_sidebar
 from ui_styles import QUANTBOT_ICON, apply_design_system, render_page_header
 
 
-st.set_page_config(page_title="Genetic Evolution — Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
+st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
 
 apply_design_system("genetic-evolution")
 render_sidebar()

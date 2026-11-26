@@ -1,12 +1,8 @@
 import streamlit as st
-import json
-
-from strategy_generator import generate_strategy, critique_strategy
-from backtester import backtest_strategy
 from nav import render_sidebar
 from ui_styles import QUANTBOT_ICON, apply_design_system, render_page_header
 
-st.set_page_config(page_title="Strategy Generator — Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
+st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
 
 apply_design_system("strategy-generator")
 render_sidebar()
@@ -35,6 +31,8 @@ with st.container():
     if st.button("Generate Strategy", type="primary", width="stretch"):
         with st.spinner("Designing strategy with AI... This may take 15-30 seconds"):
             try:
+                from strategy_generator import generate_strategy
+
                 syms = [s.strip().upper() for s in symbol.split(",")] if symbol and "," in symbol else (symbol.upper() if symbol.strip() else None)
                 strategy = generate_strategy(syms, question=question)
                 if strategy:
@@ -89,6 +87,8 @@ if "last_strategy" in st.session_state:
         if st.button("Run Quick Backtest", width="stretch", type="primary"):
             with st.spinner("Backtesting..."):
                 try:
+                    from backtester import backtest_strategy
+
                     universe = strategy.get('universe', ['SPY'])
                     sym = universe[0] if universe else 'SPY'
                     metrics = backtest_strategy(sym, strategy)
@@ -109,6 +109,8 @@ if "last_strategy" in st.session_state:
         if st.button("Get AI Critique", width="stretch"):
             with st.spinner("Analyzing strategy..."):
                 try:
+                    from strategy_generator import critique_strategy
+
                     critique = critique_strategy(strategy, st.session_state.get('last_metrics', {}))
                     st.markdown("### AI Critique")
                     st.markdown(critique)

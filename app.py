@@ -5,7 +5,7 @@ from ui_styles import QUANTBOT_ICON, apply_design_system
 
 
 st.set_page_config(
-    page_title="Quantbot — Quantitative Research",
+    page_title="Quantbot",
     page_icon=QUANTBOT_ICON,
     layout="wide",
     initial_sidebar_state="expanded",

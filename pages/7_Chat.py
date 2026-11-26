@@ -43,7 +43,7 @@ CORE DIRECTIVES:
 - If current headlines are unavailable, say so and do not imply that you checked live news successfully.
 """
 
-st.set_page_config(page_title="AI Research — Quantbot", page_icon=QUANTBOT_ICON, layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide", initial_sidebar_state="expanded")
 
 apply_design_system("ai-research")
 render_sidebar()

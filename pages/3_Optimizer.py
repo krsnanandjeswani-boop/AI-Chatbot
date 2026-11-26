@@ -28,7 +28,7 @@ def parse_integer_list(text, label, minimum, maximum):
     return values, None
 
 
-st.set_page_config(page_title="Grid Optimizer — Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
+st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
 
 apply_design_system("grid-optimizer")
 render_sidebar()

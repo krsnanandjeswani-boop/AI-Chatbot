@@ -3,6 +3,7 @@
 from html import escape
 from pathlib import Path
 import streamlit as st
+import streamlit.components.v1 as components
 
 
 QUANTBOT_ICON = Path(__file__).with_name("quantbot-mark.svg")
@@ -276,7 +277,22 @@ html {{
 
 .stApp {{
     isolation: isolate;
-    background-color: var(--color-bg-primary);
+    background-color: transparent;
+}}
+
+.stAppViewContainer,
+[data-testid="stMain"] {{
+    background-color: transparent !important;
+}}
+
+iframe[data-testid="stIFrame"] {{
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    z-index: -1 !important;
+    pointer-events: none !important;
+    border: 0 !important;
 }}
 
 .stApp::before {{
@@ -1026,8 +1042,63 @@ kbd {{
 # ─── Helper Functions ────────────────────────────────────────────────────
 
 def apply_design_system(page_variant: str = "overview") -> None:
-    """Apply the design system CSS to the current Streamlit page."""
+    """Apply shared styles and the animated background to the current page."""
     st.markdown(generate_css(page_variant), unsafe_allow_html=True)
+    components.html(
+        """
+        <style>
+            html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                overflow: hidden;
+                background: transparent;
+            }
+        </style>
+        <script>
+            const startVanta = () => {
+                if (!document.body) {
+                    window.requestAnimationFrame(startVanta);
+                    return;
+                }
+
+                if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                    return;
+                }
+
+                const three = document.createElement("script");
+                three.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js";
+                three.onload = () => {
+                    const vanta = document.createElement("script");
+                    vanta.src = "https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.net.min.js";
+                    vanta.onload = () => {
+                        window.VANTA.NET({
+                            el: document.body,
+                            color: 0x9c704c,
+                            backgroundColor: 0x0b0e10,
+                            points: 5,
+                            maxDistance: 18,
+                            spacing: 22,
+                            showDots: false,
+                            mouseControls: false,
+                            touchControls: false,
+                            gyroControls: false,
+                            minHeight: 200,
+                            minWidth: 200,
+                            scale: 1,
+                            scaleMobile: 1
+                        });
+                    };
+                    document.head.appendChild(vanta);
+                };
+                document.head.appendChild(three);
+            };
+            startVanta();
+        </script>
+        """,
+        height=0,
+        scrolling=False,
+    )
 
 
 def render_page_header(eyebrow: str, title: str, description: str) -> None:
@@ -1047,7 +1118,7 @@ def render_page_header(eyebrow: str, title: str, description: str) -> None:
 def page_config(title: str, icon: Path = QUANTBOT_ICON, layout: str = "wide", sidebar: str = "expanded"):
     """Standardized page config with consistent settings."""
     st.set_page_config(
-        page_title=f"{title} — Quantbot",
+        page_title="Quantbot",
         page_icon=icon,
         layout=layout,
         initial_sidebar_state=sidebar,

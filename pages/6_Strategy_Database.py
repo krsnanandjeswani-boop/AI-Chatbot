@@ -6,7 +6,7 @@ from strategy_database import query_strategies, rename_strategy, delete_strategy
 from nav import render_sidebar
 from ui_styles import QUANTBOT_ICON, apply_design_system, render_page_header
 
-st.set_page_config(page_title="Strategy Library — Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
+st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide")
 
 apply_design_system("strategy-library")
 render_sidebar()
