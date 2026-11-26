@@ -53,10 +53,9 @@ def render_sidebar() -> None:
 
         if _BACKGROUND_SETTING_KEY not in st.session_state:
             st.session_state[_BACKGROUND_SETTING_KEY] = True
-        if _BACKGROUND_TOGGLE_KEY not in st.session_state:
-            st.session_state[_BACKGROUND_TOGGLE_KEY] = st.session_state[
-                _BACKGROUND_SETTING_KEY
-            ]
+        st.session_state[_BACKGROUND_TOGGLE_KEY] = st.session_state[
+            _BACKGROUND_SETTING_KEY
+        ]
 
         st.toggle(
             "Animated backgrounds",

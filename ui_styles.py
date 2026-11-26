@@ -86,19 +86,17 @@ VANTA_EFFECTS = {
         "color2": 0x6E5238,
         "size": 0.9,
     }),
-    "backtest-lab": ("halo", {
-        "baseColor": 0x9C704C,
-        "amplitudeFactor": 0.8,
-        "size": 1.1,
-        "speed": 0.7,
-        "rotationFactor": 0.6,
-    }),
-    "grid-optimizer": ("waves", {
+    "backtest-lab": ("dots", {
         "color": 0x9C704C,
-        "shininess": 28,
-        "waveHeight": 10,
-        "waveSpeed": 0.6,
-        "zoom": 0.9,
+        "color2": 0x6E5238,
+        "size": 1.8,
+        "spacing": 35,
+        "showLines": False,
+    }),
+    "grid-optimizer": ("globe", {
+        "color": 0x9C704C,
+        "color2": 0x4A3828,
+        "size": 0.65,
     }),
     "genetic-evolution": ("birds", {
         "color1": 0xD6A06C,
@@ -118,20 +116,17 @@ VANTA_EFFECTS = {
         "speed": 0.7,
         "rotationFactor": 0.6,
     }),
-    "strategy-library": ("fog", {
-        "highlightColor": 0xD6A06C,
-        "midtoneColor": 0x59432F,
-        "lowlightColor": 0x211B15,
-        "baseColor": 0x0B0E10,
-        "blurFactor": 0.6,
-        "speed": 0.5,
-        "zoom": 0.9,
-    }),
-    "ai-research": ("cells", {
-        "color1": 0xD6A06C,
+    "strategy-library": ("dots", {
+        "color": 0x9C704C,
         "color2": 0x6E5238,
-        "size": 1.2,
-        "speed": 0.6,
+        "size": 1.8,
+        "spacing": 35,
+        "showLines": False,
+    }),
+    "ai-research": ("globe", {
+        "color": 0x9C704C,
+        "color2": 0x4A3828,
+        "size": 0.65,
     }),
 }
 
@@ -353,7 +348,7 @@ html {{
     background-color: transparent !important;
 }}
 
-iframe[data-testid="stIFrame"] {{
+#quantbot-vanta-background {{
     position: fixed !important;
     inset: 0 !important;
     width: 100vw !important;
@@ -361,6 +356,7 @@ iframe[data-testid="stIFrame"] {{
     z-index: -1 !important;
     pointer-events: none !important;
     border: 0 !important;
+    overflow: hidden !important;
 }}
 
 .stApp::before {{
@@ -1117,6 +1113,27 @@ def apply_design_system(page_variant: str = "overview") -> None:
         unsafe_allow_html=True,
     )
     if not animate_background:
+        components.html(
+            """
+                <script>
+                    const app = window.parent.document.querySelector(".stApp");
+                    if (app) {
+                        app.__quantbotVantaRequest = (app.__quantbotVantaRequest || 0) + 1;
+                        if (app.__quantbotVantaInstance) {
+                            app.__quantbotVantaInstance.destroy();
+                            app.__quantbotVantaInstance = null;
+                        }
+                        app.__quantbotVantaEffect = null;
+                        const background = app.querySelector("#quantbot-vanta-background");
+                        if (background) {
+                            background.remove();
+                        }
+                    }
+                </script>
+            """,
+            height=0,
+            scrolling=False,
+        )
         return
 
     effect_name, effect_options = VANTA_EFFECTS.get(
@@ -1140,35 +1157,91 @@ def apply_design_system(page_variant: str = "overview") -> None:
                     return;
                 }
 
-                const dependency = document.createElement("script");
-                dependency.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js";
-                dependency.onerror = () => console.error("Could not load Three.js for the page background.");
-                dependency.onload = () => {
-                    const vanta = document.createElement("script");
-                    vanta.src = "https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.__effect_name__.min.js";
-                    vanta.onerror = () => console.error("Could not load the Vanta page background effect.");
-                    vanta.onload = () => {
-                        const effect = window.VANTA["__effect_name_upper__"];
-                        if (typeof effect !== "function") {
-                            console.error("The requested Vanta page background effect is unavailable.");
-                            return;
-                        }
+                const appWindow = window.parent;
+                const appDocument = appWindow.document;
+                const app = appDocument.querySelector(".stApp");
+                if (!app) {
+                    console.error("Could not find the app for the page background.");
+                    return;
+                }
+                const background = app.querySelector("#quantbot-vanta-background");
+                if (
+                    app.__quantbotVantaEffect === "__effect_name__"
+                    && app.__quantbotVantaInstance
+                    && background
+                ) {
+                    return;
+                }
 
-                        effect(Object.assign({
-                            el: document.body,
-                            backgroundColor: 0x0b0e10,
-                            mouseControls: false,
-                            touchControls: false,
-                            gyroControls: false,
-                            minHeight: 200,
-                            minWidth: 200,
-                            scale: 1,
-                            scaleMobile: 1
-                        }, __effect_options__));
-                    };
-                    document.head.appendChild(vanta);
+                if (app.__quantbotVantaInstance) {
+                    app.__quantbotVantaInstance.destroy();
+                    app.__quantbotVantaInstance = null;
+                }
+                app.__quantbotVantaRequest = (app.__quantbotVantaRequest || 0) + 1;
+                const request = app.__quantbotVantaRequest;
+                const host = background || appDocument.createElement("div");
+                host.id = "quantbot-vanta-background";
+                if (!host.isConnected) {
+                    app.prepend(host);
+                }
+
+                const loadScript = (key, src, isLoaded) => {
+                    if (isLoaded()) {
+                        return Promise.resolve();
+                    }
+                    const promises = appWindow.__quantbotVantaScriptPromises
+                        || (appWindow.__quantbotVantaScriptPromises = {});
+                    if (!promises[key]) {
+                        promises[key] = new Promise((resolve, reject) => {
+                            const script = appDocument.createElement("script");
+                            script.src = src;
+                            script.onload = resolve;
+                            script.onerror = () => reject(new Error("Could not load " + src));
+                            appDocument.head.appendChild(script);
+                        }).catch(error => {
+                            delete promises[key];
+                            throw error;
+                        });
+                    }
+                    return promises[key];
                 };
-                document.head.appendChild(dependency);
+
+                loadScript(
+                    "three",
+                    "https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js",
+                    () => Boolean(appWindow.THREE)
+                ).then(() => loadScript(
+                    "vanta-__effect_name__",
+                    "https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.__effect_name__.min.js",
+                    () => Boolean(
+                        appWindow.VANTA
+                        && typeof appWindow.VANTA["__effect_name_upper__"] === "function"
+                    )
+                )).then(() => {
+                    if (app.__quantbotVantaRequest !== request || !host.isConnected) {
+                        return;
+                    }
+                    const effect = appWindow.VANTA["__effect_name_upper__"];
+                    if (typeof effect !== "function") {
+                        console.error("The requested Vanta page background effect is unavailable.");
+                        return;
+                    }
+
+                    app.__quantbotVantaInstance = effect(Object.assign({
+                        el: host,
+                        backgroundColor: 0x0b0e10,
+                        mouseControls: false,
+                        touchControls: false,
+                        gyroControls: false,
+                        minHeight: 200,
+                        minWidth: 200,
+                        scale: 1,
+                        scaleMobile: 1
+                    }, __effect_options__));
+                    app.__quantbotVantaEffect = "__effect_name__";
+                }).catch(error => {
+                    console.error("Could not initialize the Vanta page background.", error);
+                });
             };
             startVanta();
         </script>
