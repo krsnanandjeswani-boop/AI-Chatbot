@@ -2,7 +2,7 @@ name: Render health check
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ jobs:
   health-check:
     name: Check Render webpage
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     env:
       RENDER_HEALTHCHECK_URL: ${{ vars.RENDER_HEALTHCHECK_URL }}
     steps:
@@ -31,12 +31,26 @@ jobs:
           fi
 
           base_url="${RENDER_HEALTHCHECK_URL%/}"
-          health_body="$(curl --fail --silent --show-error --location \
-            --retry 1 --retry-delay 2 --retry-connrefused \
-            --connect-timeout 10 --max-time 20 \
-            "$base_url/_stcore/health")"
-          if [[ "$health_body" != "ok" ]]; then
-            echo "::error::Render health endpoint returned an unexpected response."
+          if [[ ! "$base_url" =~ ^https://[^/]+$ ]]; then
+            echo "::error::RENDER_HEALTHCHECK_URL must be the Render service origin without a page path."
+            exit 1
+          fi
+
+          health_ok=false
+          for attempt in {1..6}; do
+            if health_body="$(curl --fail --silent --show-error --location \
+              --connect-timeout 8 --max-time 15 \
+              "$base_url/_stcore/health")" && [[ "$health_body" == "ok" ]]; then
+              health_ok=true
+              break
+            fi
+            if [[ "$attempt" -lt 6 ]]; then
+              echo "Render is not healthy yet; retrying in 10 seconds (attempt $((attempt + 1))/6)."
+              sleep 10
+            fi
+          done
+          if [[ "$health_ok" != true ]]; then
+            echo "::error::Render health endpoint did not return 'ok' after 6 attempts."
             exit 1
           fi
 
