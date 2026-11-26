@@ -1,6 +1,7 @@
 """Quantbot design tokens and shared Streamlit styling."""
 
 from html import escape
+import json
 from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
@@ -70,6 +71,68 @@ BACKGROUND_VARIANTS = {
     "market-charts": ("86% 12%", "20% 94%", "22s"),
     "strategy-library": ("24% 94%", "90% 8%", "32s"),
     "ai-research": ("68% -8%", "14% 78%", "26s"),
+}
+
+VANTA_EFFECTS = {
+    "overview": ("net", {
+        "color": 0x9C704C,
+        "points": 5,
+        "maxDistance": 18,
+        "spacing": 22,
+        "showDots": False,
+    }),
+    "strategy-generator": ("globe", {
+        "color": 0xD6A06C,
+        "color2": 0x6E5238,
+        "size": 0.9,
+    }),
+    "backtest-lab": ("halo", {
+        "baseColor": 0x9C704C,
+        "amplitudeFactor": 0.8,
+        "size": 1.1,
+        "speed": 0.7,
+        "rotationFactor": 0.6,
+    }),
+    "grid-optimizer": ("waves", {
+        "color": 0x9C704C,
+        "shininess": 28,
+        "waveHeight": 10,
+        "waveSpeed": 0.6,
+        "zoom": 0.9,
+    }),
+    "genetic-evolution": ("birds", {
+        "color1": 0xD6A06C,
+        "color2": 0x6E5238,
+        "quantity": 2,
+        "birdSize": 0.8,
+        "wingSpan": 18,
+        "speedLimit": 3,
+        "separation": 45,
+        "alignment": 25,
+        "cohesion": 30,
+    }),
+    "market-charts": ("rings", {
+        "color": 0xD6A06C,
+        "amplitudeFactor": 0.75,
+        "size": 1.1,
+        "speed": 0.7,
+        "rotationFactor": 0.6,
+    }),
+    "strategy-library": ("fog", {
+        "highlightColor": 0xD6A06C,
+        "midtoneColor": 0x59432F,
+        "lowlightColor": 0x211B15,
+        "baseColor": 0x0B0E10,
+        "blurFactor": 0.6,
+        "speed": 0.5,
+        "zoom": 0.9,
+    }),
+    "ai-research": ("cells", {
+        "color1": 0xD6A06C,
+        "color2": 0x6E5238,
+        "size": 1.2,
+        "speed": 0.6,
+    }),
 }
 
 # Spacing scale (based on 4px unit)
@@ -152,10 +215,15 @@ BREAKPOINTS = {
 
 # ─── CSS Generation ──────────────────────────────────────────────────────
 
-def generate_css(page_variant: str = "overview") -> str:
+def generate_css(page_variant: str = "overview", animate_background: bool = True) -> str:
     """Generate the complete CSS for the design system."""
     glow_one, glow_two, motion_duration = BACKGROUND_VARIANTS.get(
         page_variant, BACKGROUND_VARIANTS["overview"]
+    )
+    background_animation = (
+        f"ambientDrift var(--ambient-motion-duration) ease-in-out infinite alternate"
+        if animate_background
+        else "none"
     )
     return f"""
 <style>
@@ -304,7 +372,7 @@ iframe[data-testid="stIFrame"] {{
     background:
         radial-gradient(760px circle at var(--ambient-glow-one), rgba(214, 160, 108, 0.23), transparent 64%),
         radial-gradient(560px circle at var(--ambient-glow-two), rgba(214, 160, 108, 0.11), transparent 70%);
-    animation: ambientDrift var(--ambient-motion-duration) ease-in-out infinite alternate;
+    animation: {background_animation};
     will-change: transform;
 }}
 
@@ -1043,9 +1111,19 @@ kbd {{
 
 def apply_design_system(page_variant: str = "overview") -> None:
     """Apply shared styles and the animated background to the current page."""
-    st.markdown(generate_css(page_variant), unsafe_allow_html=True)
-    components.html(
-        """
+    animate_background = st.session_state.get("quantbot_animated_backgrounds", True)
+    st.markdown(
+        generate_css(page_variant, animate_background),
+        unsafe_allow_html=True,
+    )
+    if not animate_background:
+        return
+
+    effect_name, effect_options = VANTA_EFFECTS.get(
+        page_variant,
+        VANTA_EFFECTS["overview"],
+    )
+    vanta_html = """
         <style>
             html, body {
                 width: 100%;
@@ -1062,24 +1140,23 @@ def apply_design_system(page_variant: str = "overview") -> None:
                     return;
                 }
 
-                if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-                    return;
-                }
-
-                const three = document.createElement("script");
-                three.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js";
-                three.onload = () => {
+                const dependency = document.createElement("script");
+                dependency.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js";
+                dependency.onerror = () => console.error("Could not load Three.js for the page background.");
+                dependency.onload = () => {
                     const vanta = document.createElement("script");
-                    vanta.src = "https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.net.min.js";
+                    vanta.src = "https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.__effect_name__.min.js";
+                    vanta.onerror = () => console.error("Could not load the Vanta page background effect.");
                     vanta.onload = () => {
-                        window.VANTA.NET({
+                        const effect = window.VANTA["__effect_name_upper__"];
+                        if (typeof effect !== "function") {
+                            console.error("The requested Vanta page background effect is unavailable.");
+                            return;
+                        }
+
+                        effect(Object.assign({
                             el: document.body,
-                            color: 0x9c704c,
                             backgroundColor: 0x0b0e10,
-                            points: 5,
-                            maxDistance: 18,
-                            spacing: 22,
-                            showDots: false,
                             mouseControls: false,
                             touchControls: false,
                             gyroControls: false,
@@ -1087,15 +1164,20 @@ def apply_design_system(page_variant: str = "overview") -> None:
                             minWidth: 200,
                             scale: 1,
                             scaleMobile: 1
-                        });
+                        }, __effect_options__));
                     };
                     document.head.appendChild(vanta);
                 };
-                document.head.appendChild(three);
+                document.head.appendChild(dependency);
             };
             startVanta();
         </script>
-        """,
+    """
+    vanta_html = vanta_html.replace("__effect_name__", effect_name)
+    vanta_html = vanta_html.replace("__effect_name_upper__", effect_name.upper())
+    vanta_html = vanta_html.replace("__effect_options__", json.dumps(effect_options))
+    components.html(
+        vanta_html,
         height=0,
         scrolling=False,
     )

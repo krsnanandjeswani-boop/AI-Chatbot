@@ -12,6 +12,15 @@ _PAGES = (
     ("pages/7_Chat.py", "AI Research"),
 )
 
+_BACKGROUND_SETTING_KEY = "quantbot_animated_backgrounds"
+_BACKGROUND_TOGGLE_KEY = "animated_backgrounds_toggle"
+
+
+def _save_background_setting() -> None:
+    st.session_state[_BACKGROUND_SETTING_KEY] = st.session_state[
+        _BACKGROUND_TOGGLE_KEY
+    ]
+
 
 def render_sidebar() -> None:
     with st.sidebar:
@@ -41,6 +50,20 @@ def render_sidebar() -> None:
 
         for page_path, label in _PAGES:
             st.page_link(page_path, label=label)
+
+        if _BACKGROUND_SETTING_KEY not in st.session_state:
+            st.session_state[_BACKGROUND_SETTING_KEY] = True
+        if _BACKGROUND_TOGGLE_KEY not in st.session_state:
+            st.session_state[_BACKGROUND_TOGGLE_KEY] = st.session_state[
+                _BACKGROUND_SETTING_KEY
+            ]
+
+        st.toggle(
+            "Animated backgrounds",
+            key=_BACKGROUND_TOGGLE_KEY,
+            on_change=_save_background_setting,
+            help="Turn off all moving backgrounds. This setting overrides your device's reduced-motion preference.",
+        )
 
         st.markdown(
             """
