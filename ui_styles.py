@@ -1136,7 +1136,7 @@ def apply_design_system(page_variant: str = "overview") -> None:
         <script>
             const startVanta = () => {
                 if (!document.body) {
-                    window.requestAnimationFrame(startVanta);
+                    window.setTimeout(startVanta, 0);
                     return;
                 }
 
