@@ -23,6 +23,7 @@ class LLMProviderTests(unittest.TestCase):
             [provider.name for provider in providers],
             [
                 "Groq",
+                "Groq",
                 "Google Gemini",
                 "OpenRouter / Nemotron 3.5 Super VL",
                 "OpenRouter / Gemma 4 31B",
@@ -30,9 +31,30 @@ class LLMProviderTests(unittest.TestCase):
             ],
         )
         self.assertEqual(providers[0].model, "openai/gpt-oss-120b")
-        self.assertEqual(providers[1].model, "gemini-3.8-flash")
-        self.assertTrue(all(provider.model.endswith(":free") for provider in providers[2:]))
+        self.assertEqual(providers[1].model, "openai/gpt-oss-20b")
+        self.assertEqual(providers[2].model, "gemini-3.8-flash")
+        self.assertTrue(all(provider.model.endswith(":free") for provider in providers[3:]))
         self.assertNotIn("groq-test-key", repr(providers))
+
+    def test_selected_model_becomes_primary_and_remains_in_fallback_chain(self):
+        providers = build_provider_chain(
+            "groq-test-key",
+            "gemini-test-key",
+            "openrouter-test-key",
+            "google/gemma-4-31b-it:free",
+        )
+
+        self.assertEqual(providers[0].model, "google/gemma-4-31b-it:free")
+        self.assertEqual(
+            [provider.model for provider in providers[1:]],
+            [
+                "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "gemini-3.8-flash",
+                "nvidia/nemotron-3.5-super-vl:free",
+                "google/gemma-4-26b-a4b-it:free",
+            ],
+        )
 
     def test_falls_back_after_rate_limit_and_returns_provider_used(self):
         providers = build_provider_chain(
@@ -42,6 +64,7 @@ class LLMProviderTests(unittest.TestCase):
             "openai/gpt-oss-120b",
         )
         rate_limited = Mock(status_code=429)
+        second_rate_limited = Mock(status_code=429)
         successful = Mock(
             status_code=200,
             json=Mock(
@@ -53,7 +76,7 @@ class LLMProviderTests(unittest.TestCase):
 
         with patch(
             "llm_provider.requests.post",
-            side_effect=[rate_limited, successful],
+            side_effect=[rate_limited, second_rate_limited, successful],
         ) as post:
             result = generate_with_fallback(
                 providers,
@@ -65,9 +88,9 @@ class LLMProviderTests(unittest.TestCase):
         self.assertEqual(result.provider_name, "Google Gemini")
         self.assertEqual(result.model, "gemini-3.8-flash")
         self.assertIn("rate limit or quota exhausted", result.fallback_errors[0])
-        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_count, 3)
         self.assertEqual(
-            post.call_args_list[1].kwargs["headers"]["Authorization"],
+            post.call_args_list[2].kwargs["headers"]["Authorization"],
             "Bearer gemini-test-key",
         )
 
@@ -80,7 +103,7 @@ class LLMProviderTests(unittest.TestCase):
         )
         with patch(
             "llm_provider.requests.post",
-            side_effect=requests.Timeout(),
+            side_effect=[requests.Timeout(), requests.Timeout()],
         ):
             with self.assertRaises(AllProvidersFailed) as raised:
                 generate_with_fallback(

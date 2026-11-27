@@ -39,18 +39,19 @@ def build_provider_chain(
     groq_api_key: str,
     gemini_api_key: str,
     openrouter_api_key: str,
-    primary_groq_model: str,
+    primary_model: str | None = None,
 ) -> tuple[ModelProvider, ...]:
     providers = []
     if groq_api_key:
-        providers.append(
-            ModelProvider(
-                name="Groq",
-                model=primary_groq_model,
-                endpoint=GROQ_CHAT_URL,
-                api_key=groq_api_key,
+        for model in ("openai/gpt-oss-120b", "openai/gpt-oss-20b"):
+            providers.append(
+                ModelProvider(
+                    name="Groq",
+                    model=model,
+                    endpoint=GROQ_CHAT_URL,
+                    api_key=groq_api_key,
+                )
             )
-        )
     if gemini_api_key:
         providers.append(
             ModelProvider(
@@ -75,6 +76,14 @@ def build_provider_chain(
                     openrouter=True,
                 )
             )
+    if primary_model:
+        selected_provider = next(
+            (provider for provider in providers if provider.model == primary_model),
+            None,
+        )
+        if selected_provider is not None:
+            providers.remove(selected_provider)
+            providers.insert(0, selected_provider)
     return tuple(providers)
 
 

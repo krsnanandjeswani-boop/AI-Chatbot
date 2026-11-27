@@ -32,11 +32,6 @@ GROQ_API_KEY = get_api_key("GROQ_API_KEY")
 GEMINI_API_KEY = get_api_key("GEMINI_API_KEY")
 OPENROUTER_API_KEY = get_api_key("OPENROUTER_API_KEY")
 
-AVAILABLE_MODELS = [
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-]
-
 SYSTEM_PROMPT = """You are Quantbot, a disciplined quantitative trading analyst and signal generator.
 
 CORE DIRECTIVES:
@@ -62,6 +57,12 @@ st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide"
 
 apply_design_system("ai-research")
 render_sidebar()
+
+configured_providers = build_provider_chain(
+    GROQ_API_KEY,
+    GEMINI_API_KEY,
+    OPENROUTER_API_KEY,
+)
 
 if not any((GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY)):
     st.warning(
@@ -90,7 +91,20 @@ if "chat_messages" not in st.session_state:
 
 with st.sidebar:
     st.header("Settings")
-    model_choice = st.selectbox("Primary Groq model", AVAILABLE_MODELS, index=0)
+    if configured_providers:
+        model_labels = {
+            provider.model: f"{provider.name} · {provider.model}"
+            for provider in configured_providers
+        }
+        model_choice = st.selectbox(
+            "Primary model",
+            options=list(model_labels),
+            format_func=lambda model: model_labels[model],
+            index=0,
+        )
+    else:
+        model_choice = None
+        st.caption("Configure an AI provider key to choose a model.")
     signal_mode = st.toggle("Signal Mode", value=True, help="Force specific ticker recommendations with conviction ratings")
     think_hard = st.toggle("Deep Analysis", value=True, help="More thorough reasoning")
     if st.button("Clear Conversation"):
