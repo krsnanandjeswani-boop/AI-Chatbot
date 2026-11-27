@@ -5,6 +5,7 @@ from llm_provider import (
     AllProvidersFailed,
     build_provider_chain,
     generate_with_fallback,
+    is_model_identity_question,
 )
 from market_data_provider import (
     format_market_context,
@@ -193,10 +194,11 @@ if prompt:
     with st.chat_message("user"):
         st.markdown(prompt)
     
-    with st.spinner("Analyzing..."):
+    with st.spinner("Waiting for the selected model or a fallback..."):
         news_result = None
         model_result = None
         provider_error = None
+        provider_progress = st.empty()
         market_result = (
             get_market_quote(prompt)
             if is_market_data_query(prompt)
@@ -204,6 +206,16 @@ if prompt:
         )
         if is_direct_price_query(prompt):
             response = format_price_answer(market_result)
+        elif is_model_identity_question(prompt):
+            if providers:
+                primary_provider = providers[0]
+                response = (
+                    f"The selected primary model is {primary_provider.name} "
+                    f"(`{primary_provider.model}`). If failover switches models, "
+                    "the model that actually answered is shown beneath that response."
+                )
+            else:
+                response = "No AI model is configured for this research chat."
         elif not providers:
             response = (
                 "No AI provider is configured. Add GROQ_API_KEY, GEMINI_API_KEY, "
@@ -239,17 +251,24 @@ if prompt:
                     if m["role"] in ["user", "assistant"]:
                         messages.append({"role": m["role"], "content": m["content"]})
                 
+                def show_provider_status(message: str) -> None:
+                    provider_progress.info(message)
+
                 model_result = generate_with_fallback(
                     providers,
                     messages=messages,
                     temperature=0.7 if think_hard else 0.5,
+                    progress_callback=show_provider_status,
                 )
+                provider_progress.empty()
                 response = model_result.text
                 st.markdown(response)
             except AllProvidersFailed as exc:
+                provider_progress.empty()
                 provider_error = f"All configured AI providers failed: {exc}"
                 response = provider_error
             except Exception as exc:
+                provider_progress.empty()
                 provider_error = (
                     f"Unexpected AI request failure ({type(exc).__name__}). "
                     "Check provider configuration and try again."

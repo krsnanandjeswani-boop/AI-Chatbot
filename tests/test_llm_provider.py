@@ -7,6 +7,7 @@ from llm_provider import (
     AllProvidersFailed,
     build_provider_chain,
     generate_with_fallback,
+    is_model_identity_question,
 )
 
 
@@ -56,6 +57,11 @@ class LLMProviderTests(unittest.TestCase):
             ],
         )
 
+    def test_detects_model_identity_questions(self):
+        self.assertTrue(is_model_identity_question("What model are you using?"))
+        self.assertTrue(is_model_identity_question("Are you GPT-4?"))
+        self.assertFalse(is_model_identity_question("What is your latest stock pick?"))
+
     def test_falls_back_after_rate_limit_and_returns_provider_used(self):
         providers = build_provider_chain(
             "groq-test-key",
@@ -73,6 +79,7 @@ class LLMProviderTests(unittest.TestCase):
                 }
             ),
         )
+        progress = []
 
         with patch(
             "llm_provider.requests.post",
@@ -82,6 +89,7 @@ class LLMProviderTests(unittest.TestCase):
                 providers,
                 [{"role": "user", "content": "Question"}],
                 temperature=0.2,
+                progress_callback=progress.append,
             )
 
         self.assertEqual(result.text, "Grounded answer")
@@ -93,6 +101,16 @@ class LLMProviderTests(unittest.TestCase):
             post.call_args_list[2].kwargs["headers"]["Authorization"],
             "Bearer gemini-test-key",
         )
+        provider_messages = post.call_args_list[2].kwargs["json"]["messages"]
+        identity = next(
+            message["content"]
+            for message in provider_messages
+            if message["role"] == "system"
+            and "Current response model" in message["content"]
+        )
+        self.assertIn("Google Gemini", identity)
+        self.assertIn("gemini-3.8-flash", identity)
+        self.assertIn("Response received from Google Gemini", progress[-1])
 
     def test_reports_all_provider_failures_without_exposing_keys(self):
         providers = build_provider_chain(

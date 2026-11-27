@@ -1,4 +1,7 @@
 from dataclasses import dataclass, field
+import re
+import time
+from typing import Callable
 
 import requests
 
@@ -8,8 +11,16 @@ GEMINI_CHAT_URL = (
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 )
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-REQUEST_TIMEOUT_SECONDS = 45
+REQUEST_TIMEOUT_SECONDS = 25
+MAX_FALLBACK_DURATION_SECONDS = 90
 MAX_COMPLETION_TOKENS = 4096
+MODEL_IDENTITY_PATTERN = re.compile(
+    r"\b(?:what|which|name)\b.{0,60}\b(?:model|llm|language model)\b"
+    r"|\b(?:who are you|what are you built on|what are you powered by)\b"
+    r"|\b(?:are|is)\s+(?:you|this bot)\b.{0,30}"
+    r"\b(?:gpt|gemini|nemotron|llama|groq)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +44,10 @@ class AllProvidersFailed(RuntimeError):
     def __init__(self, failures: list[str]):
         self.failures = tuple(failures)
         super().__init__("; ".join(self.failures))
+
+
+def is_model_identity_question(question: str) -> bool:
+    return bool(MODEL_IDENTITY_PATTERN.search(question))
 
 
 def build_provider_chain(
@@ -131,10 +146,35 @@ def _failure_reason(status_code: int) -> str:
     return f"request rejected (HTTP {status_code})"
 
 
+def _messages_for_provider(
+    messages: list[dict[str, str]],
+    provider: ModelProvider,
+) -> list[dict[str, str]]:
+    identity_message = {
+        "role": "system",
+        "content": (
+            f"Current response model: {provider.name}, model ID "
+            f"`{provider.model}`. If asked which model is answering, state this "
+            "identity. Do not infer identity from earlier assistant messages or "
+            "claim to be GPT-4 or another model not listed here."
+        ),
+    }
+    insertion_index = next(
+        (index for index, message in enumerate(messages) if message["role"] != "system"),
+        len(messages),
+    )
+    return [
+        *messages[:insertion_index],
+        identity_message,
+        *messages[insertion_index:],
+    ]
+
+
 def generate_with_fallback(
     providers: tuple[ModelProvider, ...],
     messages: list[dict[str, str]],
     temperature: float,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> ModelResponse:
     if not providers:
         raise AllProvidersFailed(
@@ -143,30 +183,43 @@ def generate_with_fallback(
 
     failures = []
     request_body = {
-        "messages": messages,
         "temperature": temperature,
         "max_tokens": MAX_COMPLETION_TOKENS,
         "stream": False,
     }
+    deadline = time.monotonic() + MAX_FALLBACK_DURATION_SECONDS
 
     for provider in providers:
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            failures.append("Remaining providers skipped after the 90-second time limit.")
+            break
+        if progress_callback:
+            progress_callback(f"Trying {provider.name} ({provider.model})...")
+
         try:
             response = requests.post(
                 provider.endpoint,
                 headers=_headers(provider),
-                json={**request_body, "model": provider.model},
-                timeout=REQUEST_TIMEOUT_SECONDS,
+                json={
+                    **request_body,
+                    "messages": _messages_for_provider(messages, provider),
+                    "model": provider.model,
+                },
+                timeout=min(REQUEST_TIMEOUT_SECONDS, remaining_seconds),
             )
         except requests.RequestException as exc:
-            failures.append(
-                f"{provider.name}: connection failed ({type(exc).__name__})"
-            )
+            failure = f"{provider.name}: connection failed ({type(exc).__name__})"
+            failures.append(failure)
+            if progress_callback:
+                progress_callback(f"{failure}; trying the next configured model.")
             continue
 
         if response.status_code >= 400:
-            failures.append(
-                f"{provider.name}: {_failure_reason(response.status_code)}"
-            )
+            failure = f"{provider.name}: {_failure_reason(response.status_code)}"
+            failures.append(failure)
+            if progress_callback:
+                progress_callback(f"{failure}; trying the next configured model.")
             continue
 
         try:
@@ -174,9 +227,14 @@ def generate_with_fallback(
         except ValueError:
             text = None
         if text is None:
-            failures.append(f"{provider.name}: returned no usable text")
+            failure = f"{provider.name}: returned no usable text"
+            failures.append(failure)
+            if progress_callback:
+                progress_callback(f"{failure}; trying the next configured model.")
             continue
 
+        if progress_callback:
+            progress_callback(f"Response received from {provider.name} ({provider.model}).")
         return ModelResponse(
             text=text,
             provider_name=provider.name,
@@ -184,4 +242,6 @@ def generate_with_fallback(
             fallback_errors=tuple(failures),
         )
 
+    if progress_callback:
+        progress_callback("No configured model returned a response.")
     raise AllProvidersFailed(failures)
