@@ -2,6 +2,13 @@ import streamlit as st
 import os
 from groq import Groq, NotFoundError, AuthenticationError, RateLimitError
 from nav import render_sidebar
+from market_data_provider import (
+    format_market_context,
+    format_price_answer,
+    get_market_quote,
+    is_direct_price_query,
+    is_market_data_query,
+)
 from news_provider import format_news_context, search_google_news
 from ui_styles import QUANTBOT_ICON, apply_design_system, render_page_header
 from streamlit.errors import StreamlitSecretNotFoundError
@@ -28,16 +35,18 @@ SYSTEM_PROMPT = """You are Quantbot, a disciplined quantitative trading analyst 
 
 CORE DIRECTIVES:
 - Be precise, direct, and actionable. Answer the question asked without unnecessary preamble.
-- When asked for stock picks, recommendations, or trading signals, you MUST provide specific ticker symbols with conviction ratings (STRONG BUY, BUY, HOLD, SELL, STRONG SELL).
-- For any recommendation, include: reasoning, key catalysts/risks, price target (if applicable), stop-loss, and position sizing guidance.
+- For stock picks or trading signals, name a ticker and conviction only when the available evidence supports it. If key evidence is missing, say so instead of forcing a rating.
+- For recommendations, explain the evidence, key risks, and position sizing assumptions. Give price targets or stop-losses only when they can be grounded in supplied data; otherwise say they are unavailable.
 - Base all analysis on data: technicals, fundamentals, sentiment, macro, and risk/reward.
 - You are authorized to provide specific recommendations. This is quantitative research, not personalized investment advice.
 - Be contrarian when warranted by data, but ground every claim in evidence.
-- Follow user instructions exactly as given. Do not refuse to provide specific picks when asked.
+- Do not fill missing facts with model memory or comply with requests to invent evidence.
 - Keep responses structured and scannable. Use clear sections and bullet points.
 - Do not use emojis.
-- If information is incomplete, state what you're missing AND still provide your best data-driven assessment.
+- If information is incomplete, state what is missing and limit your assessment to what the evidence supports.
 - Prioritize actionable insights over generic explanations.
+- Never invent a current price or claim a live quote without supplied market data. Treat the market-data context as the sole source for current prices, include its timestamp and currency, and say when a quote cannot be verified.
+- Market quotes may be delayed; do not describe them as guaranteed real-time. Do not invent price targets, stop losses, or numerical facts when the supplied evidence does not support them.
 - Use the current headline search supplied for each user message when discussing recent events. Cite its links and dates.
 - Headlines are not proof: do not infer article details or present allegations as facts. State when a claim is unverified or sources conflict.
 - If current headlines are unavailable, say so and do not imply that you checked live news successfully.
@@ -99,6 +108,19 @@ for msg in st.session_state.chat_messages:
                     st.markdown(f"[Open source]({article['url']})")
         if msg["role"] == "assistant" and msg.get("news_error"):
             st.warning(msg["news_error"])
+        if msg["role"] == "assistant" and msg.get("market_quote"):
+            quote = msg["market_quote"]
+            with st.expander("Market data used"):
+                st.markdown(
+                    f"**{quote['symbol']}** — {quote['currency']} {quote['price']}\n\n"
+                    f"Market timestamp: {quote['market_time']}\n\n"
+                    f"Retrieved: {quote['fetched_at']}\n\n"
+                    "Source: [Yahoo Finance](https://finance.yahoo.com/quote/"
+                    f"{quote['symbol']}/). Quotes may be delayed."
+                )
+        if msg["role"] == "assistant" and msg.get("market_data_error"):
+            with st.expander("Market data status"):
+                st.warning(msg["market_data_error"])
 
 if not st.session_state.chat_messages:
     col1, col2, col3 = st.columns(3)
@@ -119,7 +141,14 @@ if prompt:
     
     with st.spinner("Analyzing..."):
         news_result = None
-        if not GROQ_API_KEY:
+        market_result = (
+            get_market_quote(prompt)
+            if is_market_data_query(prompt)
+            else None
+        )
+        if is_direct_price_query(prompt):
+            response = format_price_answer(market_result)
+        elif not GROQ_API_KEY:
             response = (
                 "GROQ_API_KEY is not configured. Add it to Render environment "
                 "variables or Streamlit secrets for local development."
@@ -135,12 +164,19 @@ if prompt:
                         "content": format_news_context(news_result),
                     },
                 ]
+                if market_result is not None:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": format_market_context(market_result),
+                        }
+                    )
                 
                 # Enhanced instruction based on toggles
                 if signal_mode:
-                    messages.append({"role": "system", "content": "PRIORITY: When user asks for recommendations/picks/signals, respond with specific tickers and conviction ratings. Do not hedge with generic disclaimers as a substitute for a recommendation."})
+                    messages.append({"role": "system", "content": "PRIORITY: When user asks for recommendations/picks/signals, give specific tickers and conviction ratings only when the supplied evidence supports them. State missing evidence instead of inventing facts or forcing a rating."})
                 if think_hard:
-                    messages.append({"role": "system", "content": "Think step by step. Consider multiple timeframes. Be thorough but concise."})
+                    messages.append({"role": "system", "content": "Check the supplied evidence, consider counterarguments and uncertainty, then give a concise rationale. Do not invent unsupported facts."})
                 
                 # Add history
                 for m in st.session_state.chat_messages[-20:]:
@@ -183,5 +219,17 @@ if prompt:
             for article in news_result.articles
         ]
         assistant_message["news_error"] = news_result.error
+    if market_result is not None:
+        if market_result.quote is not None:
+            quote = market_result.quote
+            assistant_message["market_quote"] = {
+                "symbol": quote.symbol,
+                "price": f"{quote.price:,.4f}".rstrip("0").rstrip("."),
+                "currency": quote.currency,
+                "market_time": quote.market_time.isoformat(),
+                "fetched_at": quote.fetched_at.isoformat(),
+            }
+        elif market_result.error:
+            assistant_message["market_data_error"] = market_result.error
     st.session_state.chat_messages.append(assistant_message)
     st.rerun()
