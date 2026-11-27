@@ -1,0 +1,124 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import requests
+
+from llm_provider import (
+    AllProvidersFailed,
+    build_provider_chain,
+    generate_with_fallback,
+)
+
+
+class LLMProviderTests(unittest.TestCase):
+    def test_builds_groq_then_gemini_then_free_openrouter_fallbacks(self):
+        providers = build_provider_chain(
+            "groq-test-key",
+            "gemini-test-key",
+            "openrouter-test-key",
+            "openai/gpt-oss-120b",
+        )
+
+        self.assertEqual(
+            [provider.name for provider in providers],
+            [
+                "Groq",
+                "Google Gemini",
+                "OpenRouter / Nemotron 3.5 Super VL",
+                "OpenRouter / Gemma 4 31B",
+                "OpenRouter / Gemma 4 26B",
+            ],
+        )
+        self.assertEqual(providers[0].model, "openai/gpt-oss-120b")
+        self.assertEqual(providers[1].model, "gemini-3.8-flash")
+        self.assertTrue(all(provider.model.endswith(":free") for provider in providers[2:]))
+        self.assertNotIn("groq-test-key", repr(providers))
+
+    def test_falls_back_after_rate_limit_and_returns_provider_used(self):
+        providers = build_provider_chain(
+            "groq-test-key",
+            "gemini-test-key",
+            "",
+            "openai/gpt-oss-120b",
+        )
+        rate_limited = Mock(status_code=429)
+        successful = Mock(
+            status_code=200,
+            json=Mock(
+                return_value={
+                    "choices": [{"message": {"content": "Grounded answer"}}]
+                }
+            ),
+        )
+
+        with patch(
+            "llm_provider.requests.post",
+            side_effect=[rate_limited, successful],
+        ) as post:
+            result = generate_with_fallback(
+                providers,
+                [{"role": "user", "content": "Question"}],
+                temperature=0.2,
+            )
+
+        self.assertEqual(result.text, "Grounded answer")
+        self.assertEqual(result.provider_name, "Google Gemini")
+        self.assertEqual(result.model, "gemini-3.8-flash")
+        self.assertIn("rate limit or quota exhausted", result.fallback_errors[0])
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(
+            post.call_args_list[1].kwargs["headers"]["Authorization"],
+            "Bearer gemini-test-key",
+        )
+
+    def test_reports_all_provider_failures_without_exposing_keys(self):
+        providers = build_provider_chain(
+            "secret-groq",
+            "",
+            "",
+            "openai/gpt-oss-120b",
+        )
+        with patch(
+            "llm_provider.requests.post",
+            side_effect=requests.Timeout(),
+        ):
+            with self.assertRaises(AllProvidersFailed) as raised:
+                generate_with_fallback(
+                    providers,
+                    [{"role": "user", "content": "Question"}],
+                    temperature=0.2,
+                )
+
+        self.assertIn("Groq: connection failed", str(raised.exception))
+        self.assertNotIn("secret-groq", str(raised.exception))
+
+    def test_skips_empty_provider_responses_and_errors_when_all_are_unusable(self):
+        providers = build_provider_chain(
+            "",
+            "",
+            "openrouter-test-key",
+            "openai/gpt-oss-120b",
+        )
+        empty_response = Mock(
+            status_code=200,
+            json=Mock(return_value={"choices": []}),
+        )
+        with patch("llm_provider.requests.post", return_value=empty_response):
+            with self.assertRaisesRegex(AllProvidersFailed, "returned no usable text"):
+                generate_with_fallback(
+                    providers,
+                    [{"role": "user", "content": "Question"}],
+                    temperature=0.2,
+                )
+
+    def test_requires_a_configured_provider(self):
+        with self.assertRaisesRegex(AllProvidersFailed, "No model provider"):
+            generate_with_fallback(
+                (),
+                [{"role": "user", "content": "Question"}],
+                temperature=0.2,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

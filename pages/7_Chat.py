@@ -1,7 +1,11 @@
 import streamlit as st
 import os
-from groq import Groq, NotFoundError, AuthenticationError, RateLimitError
 from nav import render_sidebar
+from llm_provider import (
+    AllProvidersFailed,
+    build_provider_chain,
+    generate_with_fallback,
+)
 from market_data_provider import (
     format_market_context,
     format_price_answer,
@@ -14,17 +18,19 @@ from ui_styles import QUANTBOT_ICON, apply_design_system, render_page_header
 from streamlit.errors import StreamlitSecretNotFoundError
 
 
-def get_groq_api_key():
-    environment_key = os.getenv("GROQ_API_KEY", "").strip()
+def get_api_key(name):
+    environment_key = os.getenv(name, "").strip()
     if environment_key:
         return environment_key
     try:
-        return str(st.secrets.get("GROQ_API_KEY", "")).strip()
+        return str(st.secrets.get(name, "")).strip()
     except StreamlitSecretNotFoundError:
         return ""
 
 
-GROQ_API_KEY = get_groq_api_key()
+GROQ_API_KEY = get_api_key("GROQ_API_KEY")
+GEMINI_API_KEY = get_api_key("GEMINI_API_KEY")
+OPENROUTER_API_KEY = get_api_key("OPENROUTER_API_KEY")
 
 AVAILABLE_MODELS = [
     "openai/gpt-oss-120b",
@@ -57,10 +63,10 @@ st.set_page_config(page_title="Quantbot", page_icon=QUANTBOT_ICON, layout="wide"
 apply_design_system("ai-research")
 render_sidebar()
 
-if not GROQ_API_KEY:
+if not any((GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY)):
     st.warning(
-        "**GROQ_API_KEY not set.** Add it to Render environment variables, "
-        "or to Streamlit secrets for local development."
+        "No AI provider is configured. Add GROQ_API_KEY, GEMINI_API_KEY, or "
+        "OPENROUTER_API_KEY to Render environment variables or Streamlit secrets."
     )
 
 render_page_header(
@@ -72,13 +78,19 @@ st.caption(
     "Current headline search via Google News RSS for personal, non-commercial research. "
     "Headlines are leads; verify linked reporting before acting."
 )
+st.caption(
+    "If a provider is rate-limited or unavailable, this chat can automatically "
+    "send the prompt and recent conversation to the next configured provider. "
+    "Gemini's free tier may use submitted content to improve Google products; "
+    "avoid sending confidential information."
+)
 
 if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
 
 with st.sidebar:
     st.header("Settings")
-    model_choice = st.selectbox("Model", AVAILABLE_MODELS, index=0)
+    model_choice = st.selectbox("Primary Groq model", AVAILABLE_MODELS, index=0)
     signal_mode = st.toggle("Signal Mode", value=True, help="Force specific ticker recommendations with conviction ratings")
     think_hard = st.toggle("Deep Analysis", value=True, help="More thorough reasoning")
     if st.button("Clear Conversation"):
@@ -94,6 +106,18 @@ with st.sidebar:
     if st.button("Find asymmetric setups"):
         st.session_state._ep = "Find 3 stocks with asymmetric risk/reward right now. Include conviction, entry, target, stop."
 
+providers = build_provider_chain(
+    GROQ_API_KEY,
+    GEMINI_API_KEY,
+    OPENROUTER_API_KEY,
+    model_choice,
+)
+if providers:
+    st.caption(
+        "Configured model failover: "
+        + " -> ".join(provider.name for provider in providers)
+    )
+
 for msg in st.session_state.chat_messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
@@ -108,6 +132,22 @@ for msg in st.session_state.chat_messages:
                     st.markdown(f"[Open source]({article['url']})")
         if msg["role"] == "assistant" and msg.get("news_error"):
             st.warning(msg["news_error"])
+        if msg["role"] == "assistant" and msg.get("model_provider"):
+            provider_label = (
+                f"{msg['model_provider']} · {msg['model_name']}"
+            )
+            if msg.get("fallback_errors"):
+                st.info(
+                    f"Automatic fallback used: {provider_label} "
+                    f"after {len(msg['fallback_errors'])} provider failure(s)."
+                )
+                with st.expander("Failover details"):
+                    for failure in msg["fallback_errors"]:
+                        st.text(failure)
+            else:
+                st.caption(f"Model: {provider_label}")
+        if msg["role"] == "assistant" and msg.get("provider_error"):
+            st.error(msg["provider_error"])
         if msg["role"] == "assistant" and msg.get("market_quote"):
             quote = msg["market_quote"]
             with st.expander("Market data used"):
@@ -141,6 +181,8 @@ if prompt:
     
     with st.spinner("Analyzing..."):
         news_result = None
+        model_result = None
+        provider_error = None
         market_result = (
             get_market_quote(prompt)
             if is_market_data_query(prompt)
@@ -148,15 +190,15 @@ if prompt:
         )
         if is_direct_price_query(prompt):
             response = format_price_answer(market_result)
-        elif not GROQ_API_KEY:
+        elif not providers:
             response = (
-                "GROQ_API_KEY is not configured. Add it to Render environment "
-                "variables or Streamlit secrets for local development."
+                "No AI provider is configured. Add GROQ_API_KEY, GEMINI_API_KEY, "
+                "or OPENROUTER_API_KEY to Render environment variables or "
+                "Streamlit secrets."
             )
         else:
             try:
                 news_result = search_google_news(prompt)
-                client = Groq(api_key=GROQ_API_KEY)
                 messages = [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -183,29 +225,22 @@ if prompt:
                     if m["role"] in ["user", "assistant"]:
                         messages.append({"role": m["role"], "content": m["content"]})
                 
-                response = ""
-                stream = client.chat.completions.create(
-                    model=model_choice,
+                model_result = generate_with_fallback(
+                    providers,
                     messages=messages,
-                    stream=True,
                     temperature=0.7 if think_hard else 0.5,
                 )
-                
-                ph = st.empty()
-                for chunk in stream:
-                    if chunk.choices[0].delta.content:
-                        response += chunk.choices[0].delta.content
-                        ph.markdown(response)
-                ph.markdown(response)
-                
-            except AuthenticationError:
-                response = "Invalid API key. Check GROQ_API_KEY in Secrets."
-            except NotFoundError:
-                response = "Model not available. Try openai/gpt-oss-120b."
-            except RateLimitError:
-                response = "Rate limited. Try again in a moment."
-            except Exception as e:
-                response = f"Error: {str(e)[:200]}"
+                response = model_result.text
+                st.markdown(response)
+            except AllProvidersFailed as exc:
+                provider_error = f"All configured AI providers failed: {exc}"
+                response = provider_error
+            except Exception as exc:
+                provider_error = (
+                    f"Unexpected AI request failure ({type(exc).__name__}). "
+                    "Check provider configuration and try again."
+                )
+                response = provider_error
     
     assistant_message = {"role": "assistant", "content": response}
     if news_result is not None:
@@ -219,6 +254,12 @@ if prompt:
             for article in news_result.articles
         ]
         assistant_message["news_error"] = news_result.error
+    if model_result is not None:
+        assistant_message["model_provider"] = model_result.provider_name
+        assistant_message["model_name"] = model_result.model
+        assistant_message["fallback_errors"] = list(model_result.fallback_errors)
+    if provider_error:
+        assistant_message["provider_error"] = provider_error
     if market_result is not None:
         if market_result.quote is not None:
             quote = market_result.quote
