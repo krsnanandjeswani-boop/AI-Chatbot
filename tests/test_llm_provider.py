@@ -98,6 +98,14 @@ class LLMProviderTests(unittest.TestCase):
         self.assertIn("rate limit or quota exhausted", result.fallback_errors[0])
         self.assertEqual(post.call_count, 3)
         self.assertEqual(
+            post.call_args_list[2].kwargs["timeout"],
+            (5, 20),
+        )
+        self.assertEqual(
+            post.call_args_list[2].kwargs["json"]["max_tokens"],
+            2048,
+        )
+        self.assertEqual(
             post.call_args_list[2].kwargs["headers"]["Authorization"],
             "Bearer gemini-test-key",
         )

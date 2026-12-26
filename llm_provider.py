@@ -11,9 +11,10 @@ GEMINI_CHAT_URL = (
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 )
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-REQUEST_TIMEOUT_SECONDS = 25
-MAX_FALLBACK_DURATION_SECONDS = 90
-MAX_COMPLETION_TOKENS = 4096
+CONNECT_TIMEOUT_SECONDS = 5
+REQUEST_TIMEOUT_SECONDS = 20
+MAX_FALLBACK_DURATION_SECONDS = 60
+MAX_COMPLETION_TOKENS = 2048
 MODEL_IDENTITY_PATTERN = re.compile(
     r"\b(?:what|which|name)\b.{0,60}\b(?:model|llm|language model)\b"
     r"|\b(?:who are you|what are you built on|what are you powered by)\b"
@@ -206,7 +207,10 @@ def generate_with_fallback(
                     "messages": _messages_for_provider(messages, provider),
                     "model": provider.model,
                 },
-                timeout=min(REQUEST_TIMEOUT_SECONDS, remaining_seconds),
+                timeout=(
+                    min(CONNECT_TIMEOUT_SECONDS, remaining_seconds),
+                    min(REQUEST_TIMEOUT_SECONDS, remaining_seconds),
+                ),
             )
         except requests.RequestException as exc:
             failure = f"{provider.name}: connection failed ({type(exc).__name__})"
