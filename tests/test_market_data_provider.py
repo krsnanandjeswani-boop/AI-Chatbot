@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_data_provider import (
+    _search_phrase,
     format_market_context,
     format_price_answer,
     get_market_quote,
@@ -63,7 +64,7 @@ class MarketDataProviderTests(unittest.TestCase):
         self.assertFalse(
             is_direct_price_query("What's NVIDIA's price and market cap?")
         )
-        market_time = datetime(2026, 11, 26, 19, 30, tzinfo=timezone.utc)
+        market_time = datetime.now(timezone.utc) - timedelta(minutes=2)
         history = pd.DataFrame(
             {"Close": [141.25]},
             index=pd.DatetimeIndex([market_time]),
@@ -87,8 +88,34 @@ class MarketDataProviderTests(unittest.TestCase):
             )
 
         self.assertIn("USD 141.25", response)
-        self.assertIn("Nov 26, 2026", response)
+        self.assertIn(market_time.strftime("%b %d, %Y"), response)
         self.assertIn("not guaranteed real-time", response)
+
+    def test_forecast_question_resolves_ticker_without_time_horizon(self):
+        query = "what is the prediction price for nvda in 5 months"
+        self.assertFalse(is_direct_price_query(query))
+        self.assertEqual(
+            _search_phrase("forecast price of NVDA over the next five months"),
+            "NVDA",
+        )
+
+        market_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+        history = pd.DataFrame(
+            {"Close": [141.25]},
+            index=pd.DatetimeIndex([market_time]),
+        )
+        with patch(
+            "market_data_provider.yf.Search",
+            return_value=Mock(quotes=[{"symbol": "NVDA"}]),
+        ) as search, patch(
+            "market_data_provider.yf.Ticker",
+            return_value=self._ticker_mock(history),
+        ):
+            result = get_market_quote(query)
+
+        self.assertIsNone(result.error)
+        self.assertEqual(result.quote.symbol, "NVDA")
+        self.assertEqual(search.call_args.args[0], "nvda")
 
     def test_missing_and_stale_price_data_fail_closed_instead_of_guessing(self):
         with patch(

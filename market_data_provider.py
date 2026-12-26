@@ -18,9 +18,16 @@ PRICE_QUERY_PATTERN = re.compile(
 )
 NON_PRICE_ANALYSIS_PATTERN = re.compile(
     r"\b(why|how|should|buy|sell|compare|analysis|analy[sz]e|explain|"
-    r"forecast|predict|target|change|history|historical|return|"
+    r"forecast(?:s|ed|ing)?|"
+    r"predict(?:ion|ions|ed|ing)?|target|change|history|historical|return|"
     r"performance|outlook|valuation|recommend|trend|market cap|"
     r"high|low|open|close|volume|dividend|earnings|also)\b",
+    re.IGNORECASE,
+)
+TIME_HORIZON_PATTERN = re.compile(
+    r"\b(?:(?:in|over|for|within|after|next)\s+)?"
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|a|an)\s*-?\s*(?:days?|weeks?|months?|years?)\b",
     re.IGNORECASE,
 )
 MAX_QUOTE_AGE = timedelta(days=7)
@@ -30,10 +37,13 @@ _QUERY_STOP_WORDS = {
     "earnings", "for", "from", "fundamental", "get", "give", "has",
     "have", "how", "i", "in", "invest", "investment", "is", "it",
     "latest", "live", "market", "me", "much", "of", "on", "outlook",
-    "please", "price", "quote", "recommend", "right", "sell", "selling",
+    "please", "price", "prediction", "predictions", "predict", "predicted",
+    "predicting", "forecast", "forecasts", "forecasting", "quote",
+    "recommend", "right", "sell", "selling",
     "share", "shares", "should", "show", "stock", "tell", "the", "think",
-    "this", "ticker", "today", "trading", "up", "valuation", "value",
-    "want", "what", "whats", "when", "where", "which", "who", "with",
+    "this", "ticker", "today", "trading", "up", "next", "valuation", "value",
+    "over", "within", "after", "want", "what", "whats", "when", "where",
+    "which", "who", "with",
     "would", "worth", "you", "yesterday", "now",
 }
 
@@ -68,6 +78,7 @@ def _search_phrase(query: str) -> str:
     normalized_query = re.sub(
         r"\b([A-Za-z0-9]+)'s\b", r"\1", normalized_query, flags=re.IGNORECASE
     )
+    normalized_query = TIME_HORIZON_PATTERN.sub(" ", normalized_query)
     normalized = re.sub(r"[^A-Za-z0-9.$-]+", " ", normalized_query).strip()
     words = [
         word for word in normalized.split()
